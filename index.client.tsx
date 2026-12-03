@@ -86,12 +86,14 @@ function CollapseToolsToggle({ host }: PluginSidebarItemProps) {
 }
 
 const TOOL_ICONS: Record<string, string> = { shell: "SquareTerminal", read: "FileText", edit: "Pencil", write: "Pencil", search: "Search", fetch: "Globe", sub_agent: "Bot" };
+/** The names Paseo's own rows show for these detail types; other tools keep their own name. */
+const TOOL_NAMES: Record<string, string> = { shell: "Shell", read: "Read", edit: "Edit", write: "Write", search: "Search", fetch: "Fetch" };
 
 function toolSelf(name: string, detail: { type: string } & Record<string, unknown>, failed: boolean): Self {
   const value = [detail.command, detail.filePath, detail.query, detail.url, detail.description, detail.label].find((v) => typeof v === "string");
   const icon = TOOL_ICONS[detail.type];
   // plugin item data must be JSON: an undefined field makes the host reject the whole item
-  return { part: "tool", text: name, failed, ...(icon ? { icon } : {}), ...(typeof value === "string" ? { detail: value.slice(0, 200) } : {}) };
+  return { part: "tool", text: TOOL_NAMES[detail.type] ?? name, failed, ...(icon ? { icon } : {}), ...(typeof value === "string" ? { detail: value.slice(0, 200) } : {}) };
 }
 
 /** `[]` removes the item with no row or gap; the host gives every plugin item row spacing, even an empty one. */

@@ -126,9 +126,10 @@ export function resolveFold(state: FoldState, key: string, phase: "streaming" | 
 
 /**
  * Per turn, when tool calls are hidden: one folded item becomes the header row and the rest are removed.
- * The header sits on the first tool call when there is one, since a call's key never changes while a
- * thought's does until its text passes the key length.
- * Expanded, the rest are shown explicitly, so calls still running in an open turn are not held back.
+ * Collapsed, the header sits on the first tool call when there is one, since a call's key never changes
+ * while a thought's does until its text passes the key length. Expanded, it moves to the turn's first
+ * item so it stays above everything it opened, and the rest are shown explicitly, so calls still
+ * running in an open turn are not held back.
  * Pinned calls are shown explicitly for the same reason. When two keys collide, a header is never overwritten.
  */
 export function decide(turns: readonly TurnFold[], showTools: boolean, expanded: ReadonlySet<string>) {
@@ -142,7 +143,7 @@ export function decide(turns: readonly TurnFold[], showTools: boolean, expanded:
     const open = expanded.has(t.turn);
     const { items, pinned, ...counts } = t;
     for (const key of pinned) set(key, { show: true });
-    const head = items.find((i) => i.part === "tool") ?? items[0];
+    const head = open ? items[0] : (items.find((i) => i.part === "tool") ?? items[0]);
     if (!head) continue;
     decisions.set(head.key, { header: { ...counts, expanded: open } });
     for (const i of items) if (i !== head) set(i.key, open ? { show: true } : { hide: true });

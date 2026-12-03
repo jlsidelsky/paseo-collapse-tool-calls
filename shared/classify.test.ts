@@ -90,6 +90,7 @@ test("an expanded turn shows its items, including calls still running", () => {
   const turns = classify(toolTurn);
   const decisions = decide(turns, false, new Set([turns[0].turn]));
   assert.equal(headerOf(decisions)[0].expanded, true);
+  assert.ok(typeof fold(decisions, keyOf.thought("plan the read")) === "object", "header sits above the turn's first thought");
   for (const key of [keyOf.tool("b2"), keyOf.thought("wrap up")]) assert.equal(fold(decisions, key, "streaming"), "keep", key);
 });
 
