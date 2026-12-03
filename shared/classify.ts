@@ -1,5 +1,5 @@
-/** Tool calls that ask the user something; they always stay visible. */
-export const QUESTIONS = new Set(["AskUserQuestion", "ExitPlanMode"]);
+/** Tool calls that ask the user something or carry a message for them; they always stay visible. */
+export const ALWAYS_VISIBLE = new Set(["AskUserQuestion", "ExitPlanMode", "agent_message"]);
 
 export type ToolKind = "read" | "search" | "edit" | "bash" | "agent" | "other";
 export type Part = "thought" | "tool";
@@ -13,7 +13,8 @@ export interface StreamEntry {
   callId?: string;
   kind?: ToolKind;
   failed?: boolean;
-  question?: boolean;
+  /** a tool in ALWAYS_VISIBLE */
+  visible?: boolean;
   at?: number;
 }
 
@@ -27,9 +28,12 @@ export const keyOf = {
 };
 
 export interface TurnFold {
+  /** stable across refetches of a different window: the turn id, or its first item's key */
   turn: string;
   /** foldable items in timeline order */
   items: { key: string; part: Part }[];
+  /** calls in this turn that must stay visible: they ask the user something or asked permission */
+  pinned: string[];
   thoughts: number;
   tools: number;
   kinds: Record<ToolKind, number>;
@@ -39,27 +43,29 @@ export interface TurnFold {
 
 /**
  * Splits the timeline into turns and lists what may fold in each: every thought, and every tool call
- * that does not ask the user or ask permission. Assistant text never folds.
+ * that does not ask the user, carry a message, or ask permission. Assistant text never folds.
  */
 export function classify(entries: readonly StreamEntry[], prefix = ""): TurnFold[] {
   const turns: TurnFold[] = [];
   const permitted = new Set(entries.filter((e) => e.type === "permission_requested").map((e) => e.callId));
   let turnId: string | undefined;
-  let index = 0;
+  let openTurnId: string | undefined;
   let items: { key: string; part: Part; pos: number }[] = [];
   let calls = new Map<string, StreamEntry & { pos: number }>();
 
   const closeTurn = () => {
-    const tools = [...calls.entries()].filter(([id, c]) => !c.question && !permitted.has(id));
+    const pinnedIds = new Set([...calls.entries()].filter(([id, c]) => c.visible || permitted.has(id)).map(([id]) => id));
+    const tools = [...calls.entries()].filter(([id]) => !pinnedIds.has(id));
     for (const [id, c] of tools) items.push({ key: keyOf.tool(id), part: "tool", pos: c.pos });
     const times = tools.map(([, c]) => c.at).filter((t): t is number => t !== undefined);
     const kinds: Record<ToolKind, number> = { read: 0, search: 0, edit: 0, bash: 0, agent: 0, other: 0 };
     for (const [, c] of tools) kinds[c.kind ?? "other"] += 1;
     const ordered = items.sort((a, b) => a.pos - b.pos).map(({ key, part }) => ({ key, part }));
-    if (ordered.length)
+    if (ordered.length || pinnedIds.size)
       turns.push({
-        turn: `${prefix}${index}`,
+        turn: `${prefix}${openTurnId ?? ordered[0]?.key ?? keyOf.tool([...pinnedIds][0])}`,
         items: ordered,
+        pinned: [...pinnedIds].map(keyOf.tool),
         thoughts: ordered.filter((i) => i.part === "thought").length,
         tools: tools.length,
         kinds,
@@ -68,12 +74,15 @@ export function classify(entries: readonly StreamEntry[], prefix = ""): TurnFold
       });
     items = [];
     calls = new Map();
-    index += 1;
+    openTurnId = undefined;
   };
 
   entries.forEach((entry, pos) => {
     if (entry.type === "user_message" || (entry.turnId !== undefined && entry.turnId !== turnId)) closeTurn();
-    if (entry.turnId !== undefined) turnId = entry.turnId;
+    if (entry.turnId !== undefined) {
+      turnId = entry.turnId;
+      openTurnId ??= entry.turnId;
+    }
 
     if (entry.type === "reasoning" && entry.text) {
       items.push({ key: keyOf.thought(entry.text), part: "thought", pos });
@@ -99,7 +108,7 @@ export interface Header {
   ms: number;
 }
 
-export type Decision = { hide: true } | { header: Header };
+export type Decision = { hide: true } | { show: true } | { header: Header };
 
 /** What the transformers are bound to. `folding` is true once a timeline has loaded and tool calls are collapsed. */
 export type FoldState = { decisions: ReadonlyMap<string, Decision>; folding: boolean };
@@ -111,21 +120,32 @@ export type FoldState = { decisions: ReadonlyMap<string, Decision>; folding: boo
 export function resolveFold(state: FoldState, key: string, phase: "streaming" | "complete"): "keep" | "hide" | Header {
   const decision = state.decisions.get(key);
   if (!decision) return state.folding && phase === "streaming" ? "hide" : "keep";
+  if ("show" in decision) return "keep";
   return "hide" in decision ? "hide" : decision.header;
 }
 
 /**
- * Per turn, when tool calls are hidden: the first folded item becomes the header row and the rest are removed.
- * Expanded, only the header item changes; the rest render as they would unfolded.
+ * Per turn, when tool calls are hidden: one folded item becomes the header row and the rest are removed.
+ * The header sits on the first tool call when there is one, since a call's key never changes while a
+ * thought's does until its text passes the key length.
+ * Expanded, the rest are shown explicitly, so calls still running in an open turn are not held back.
+ * Pinned calls are shown explicitly for the same reason. When two keys collide, a header is never overwritten.
  */
 export function decide(turns: readonly TurnFold[], showTools: boolean, expanded: ReadonlySet<string>) {
   const decisions = new Map<string, Decision>();
   if (showTools) return decisions;
+  const set = (key: string, decision: Decision) => {
+    const existing = decisions.get(key);
+    if (!existing || !("header" in existing)) decisions.set(key, decision);
+  };
   for (const t of turns) {
     const open = expanded.has(t.turn);
-    const { items, ...counts } = t;
-    decisions.set(items[0].key, { header: { ...counts, expanded: open } });
-    if (!open) for (const i of items.slice(1)) decisions.set(i.key, { hide: true });
+    const { items, pinned, ...counts } = t;
+    for (const key of pinned) set(key, { show: true });
+    const head = items.find((i) => i.part === "tool") ?? items[0];
+    if (!head) continue;
+    decisions.set(head.key, { header: { ...counts, expanded: open } });
+    for (const i of items) if (i !== head) set(i.key, open ? { show: true } : { hide: true });
   }
   return decisions;
 }

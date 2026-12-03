@@ -44,18 +44,20 @@ const toolTurn: StreamEntry[] = [
   call("b2", "bash", t0 + 130_000),
   text("t1"),
   user("t2"),
-  call("ask", "other", t0 + 200_000, { question: true }),
+  call("ask", "other", t0 + 200_000, { visible: true }),
 ];
 
 const headerOf = (decisions: ReturnType<typeof decide>): Header[] => [...decisions.values()].flatMap((d) => ("header" in d ? [d.header] : []));
 
-test("5 thoughts and 14 tool calls, one failed: one header row, the rest removed; questions and permissions stay", () => {
-  const turns = classify(toolTurn);
-  assert.equal(turns.length, 1);
-  const decisions = decide(turns, false, new Set());
-  assert.equal(decisions.size, 5 + 14);
-  assert.ok("header" in (decisions.get(keyOf.thought("plan the read")) ?? {}));
-  for (const key of [keyOf.tool("perm"), keyOf.tool("ask")]) assert.equal(decisions.has(key), false, key);
+const fold = (decisions: ReturnType<typeof decide>, key: string, phase: "streaming" | "complete" = "complete") =>
+  resolveFold({ decisions, folding: true }, key, phase);
+
+test("5 thoughts and 14 tool calls, one failed: one header row on the first call, the rest removed; questions and permissions stay", () => {
+  const decisions = decide(classify(toolTurn), false, new Set());
+  assert.equal(headerOf(decisions).length, 1);
+  assert.equal([...decisions.values()].filter((d) => "hide" in d).length, 5 + 14 - 1);
+  assert.ok(typeof fold(decisions, keyOf.tool("r1")) === "object");
+  for (const key of [keyOf.tool("perm"), keyOf.tool("ask")]) assert.equal(fold(decisions, key, "streaming"), "keep", key);
   assert.deepEqual(headerText(headerOf(decisions)[0]), {
     label: "Read 4 files, 3 searches, 3 edits, ran 3 commands, 1 agent",
     detail: "2m 10s · 5 thoughts",
@@ -84,11 +86,34 @@ test("showing tool calls folds nothing", () => {
   assert.equal(decide(classify(toolTurn), true, new Set()).size, 0);
 });
 
-test("expanding a turn keeps only its header decision so the rest render as usual", () => {
+test("an expanded turn shows its items, including calls still running", () => {
   const turns = classify(toolTurn);
   const decisions = decide(turns, false, new Set([turns[0].turn]));
-  assert.equal(decisions.size, 1);
   assert.equal(headerOf(decisions)[0].expanded, true);
+  for (const key of [keyOf.tool("b2"), keyOf.thought("wrap up")]) assert.equal(fold(decisions, key, "streaming"), "keep", key);
+});
+
+test("a call waiting on permission stays visible while it runs", () => {
+  const turn = [user("t7"), { ...call("c1", "bash", t0), turnId: "t7" }, { ...call("c2", "bash", t0), turnId: "t7" }, { type: "permission_requested", callId: "c2" }];
+  assert.equal(fold(decide(classify(turn), false, new Set()), keyOf.tool("c2"), "streaming"), "keep");
+});
+
+test("a message relayed from another agent stays visible", () => {
+  const turn = [user("t8"), { ...call("c1", "bash", t0), turnId: "t8" }, { ...call("m1", "other", t0, { visible: true }), turnId: "t8" }];
+  assert.equal(fold(decide(classify(turn), false, new Set()), keyOf.tool("m1"), "streaming"), "keep");
+});
+
+test("a turn keeps its key when an earlier turn enters the fetched window", () => {
+  const later = [user("t9"), { ...call("c9", "read", t0), turnId: "t9" }];
+  const withEarlier = [user("t0"), { ...call("c0", "read", t0), turnId: "t0" }, ...later];
+  assert.equal(classify(later, "a/")[0].turn, classify(withEarlier, "a/")[1].turn);
+});
+
+test("when two thoughts share a key, the header survives", () => {
+  const a = [user("ta"), thought("ta", "same start")];
+  const b = [user("tb"), thought("tb", "same start"), { ...call("cb", "read", t0), turnId: "tb" }];
+  const decisions = decide([...classify(a, "x/"), ...classify(b, "y/")], false, new Set());
+  assert.ok(typeof fold(decisions, keyOf.thought("same start")) === "object");
 });
 
 test("an in-progress turn reports live counts as items arrive", () => {

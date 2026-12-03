@@ -1,7 +1,15 @@
 import type { PluginServerContext } from "@getpaseo/plugin/server";
-import { settings } from "./shared/settings";
+import { settings, settingsFeed } from "./shared/settings";
 
 export default function contribute(server: PluginServerContext) {
-  server.registerSettings(settings);
+  const stored = server.registerSettings(settings);
+  // Not async: a handler's promise settling would close the subscription.
+  server.handle(settingsFeed, (_input, { push, signal }) => {
+    const send = (state: Awaited<ReturnType<typeof stored.read>>) =>
+      push({ showToolCalls: state.status === "ready" && state.values.showToolCalls });
+    const stop = stored.subscribe(send);
+    signal.addEventListener("abort", () => void stop(), { once: true });
+    void stored.read().then(send);
+  });
   return () => {};
 }

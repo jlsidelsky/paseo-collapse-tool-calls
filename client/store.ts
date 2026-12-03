@@ -1,5 +1,5 @@
 import type { PaseoApi } from "@getpaseo/client";
-import { classify, decide, type FoldState, QUESTIONS, type StreamEntry, type ToolKind, type TurnFold } from "../shared/classify";
+import { ALWAYS_VISIBLE, classify, decide, type FoldState, type StreamEntry, type ToolKind, type TurnFold } from "../shared/classify";
 
 const KINDS: Record<string, ToolKind> = {
   read: "read",
@@ -22,7 +22,7 @@ function toEntry(item: Item, turnId?: string, timestamp?: string): StreamEntry {
     callId: typeof item.callId === "string" ? item.callId : undefined,
     kind: KINDS[detail?.type ?? ""] ?? "other",
     failed: item.status === "failed",
-    question: typeof item.name === "string" && QUESTIONS.has(item.name),
+    visible: typeof item.name === "string" && ALWAYS_VISIBLE.has(item.name),
     at: timestamp ? Date.parse(timestamp) : undefined,
   };
 }
@@ -57,6 +57,8 @@ function recompute() {
 
 /** Ends every timeline subscription and forgets all state, so a reloaded plugin starts clean. */
 export function closeAll() {
+  unwatch?.();
+  unwatch = undefined;
   for (const stream of streams.values()) stream.unsubscribe?.();
   streams.clear();
   expanded.clear();
@@ -80,7 +82,19 @@ function publish(stream: Stream, agentId: string) {
   recompute();
 }
 
-// One tail fetch of the whole timeline per agent, kept for the app session.
+/** Recent whole turns per agent; older turns stay unfolded. */
+const FETCH_LIMIT = 300;
+/** Agents watched when the plugin starts: running ones, and ones active this recently. */
+const RECENT_MS = 24 * 60 * 60 * 1000;
+const WATCH_LIMIT = 30;
+
+/** Permission requests name their call differently per provider: Claude by `toolUseId`, Codex by `itemId` or a prefixed id. */
+function permissionCallId(request: { id: string; metadata?: Record<string, unknown> | null }) {
+  const meta = request.metadata ?? {};
+  for (const value of [meta.toolUseId, meta.itemId]) if (typeof value === "string") return value;
+  return request.id.replace(/^permission-/, "");
+}
+
 export function openStream(paseo: PaseoApi, agentId: string) {
   if (streams.has(agentId)) return;
   const stream: Stream = { entries: [], turns: [], loaded: false };
@@ -88,14 +102,18 @@ export function openStream(paseo: PaseoApi, agentId: string) {
   const timeline = paseo.agents.ref(agentId).timeline;
   // Live tool events that land while a fetch is in flight are missing from its result; replay them after it.
   let inFlight: StreamEntry[] | null = null;
+  const forget = () => {
+    if (streams.get(agentId) === stream) forgetAgent(agentId);
+  };
 
   const load = () => {
     const missed: StreamEntry[] = [];
     inFlight = missed;
     return timeline
-      .refetch({ direction: "tail", limit: 0, projection: "projected" })
+      .refetch({ direction: "tail", limit: FETCH_LIMIT, wholeTurns: true, projection: "projected" })
       .then((page) => {
         if (streams.get(agentId) !== stream) return;
+        if (page.error) throw new Error(String(page.error));
         // refetch drops resolved permission requests; keep the ones seen live
         const permissions = stream.entries.filter((entry) => entry.type === "permission_requested");
         const fetched = page.entries.map((entry) => toEntry(entry.item, entry.turnId ?? undefined, entry.timestamp));
@@ -103,7 +121,11 @@ export function openStream(paseo: PaseoApi, agentId: string) {
         stream.loaded = true;
         publish(stream, agentId);
       })
-      .catch((error: unknown) => console.warn("[quiet-timeline] timeline fetch failed; this agent does not fold", error))
+      .catch((error: unknown) => {
+        // Forgotten, the agent is opened again on its next status change.
+        console.warn("[quiet-timeline] timeline fetch failed; this agent does not fold until it runs again", error);
+        forget();
+      })
       .finally(() => {
         if (inFlight === missed) inFlight = null;
       });
@@ -124,14 +146,56 @@ export function openStream(paseo: PaseoApi, agentId: string) {
       inFlight?.push(entry);
       publish(stream, agentId);
     } else if (event.type === "permission_requested") {
-      const toolUseId = event.request.metadata?.toolUseId;
-      const entry = { type: event.type, callId: typeof toolUseId === "string" ? toolUseId : event.request.id };
+      const entry = { type: event.type, callId: permissionCallId(event.request) };
       entries.push(entry);
       inFlight?.push(entry);
       publish(stream, agentId);
     } else if (event.type === "replacement" || event.type === "subscription_restored" || event.type === "turn_completed") {
       void load();
+    } else if (event.type === "error") {
+      forget();
     }
   });
   void load();
+}
+
+let unwatch: (() => void) | undefined;
+
+/**
+ * Follows this host's agents without any timeline row having to mount: running agents and recently
+ * active ones open at start, and any agent opens when it starts running.
+ */
+export function watchAgents(paseo: PaseoApi) {
+  const consider = (agent: { id: string; status: string; updatedAt: string; archivedAt?: string | null }) => {
+    if (agent.archivedAt) return;
+    if (agent.status === "running" || Date.now() - Date.parse(agent.updatedAt) < RECENT_MS) openStream(paseo, agent.id);
+  };
+  const stopUpdates = paseo.agents.subscribe((update) => {
+    if (update.kind === "upsert") consider(update.agent);
+    else forgetAgent(update.agentId);
+  });
+  let released = false;
+  let release = () => {};
+  unwatch = () => {
+    released = true;
+    stopUpdates();
+    release();
+  };
+  // The directory subscription is what makes the daemon send agent updates to this client.
+  paseo.agents
+    .list({ scope: "active", sort: [{ key: "updated_at", direction: "desc" }], page: { limit: WATCH_LIMIT }, subscribe: {} })
+    .then((result) => {
+      release = () => void result.subscription.release();
+      if (released) return release();
+      for (const entry of result.entries) consider(entry.agent);
+    })
+    .catch((error: unknown) => console.warn("[quiet-timeline] agent list failed; agents fold once they run", error));
+}
+
+function forgetAgent(agentId: string) {
+  const stream = streams.get(agentId);
+  if (!stream) return;
+  stream.unsubscribe?.();
+  streams.delete(agentId);
+  recompute();
 }
