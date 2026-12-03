@@ -25,13 +25,19 @@ const headerSchema = z.object({ header: z.custom<Header>((v) => typeof v === "ob
 const ROW = { flexDirection: "row", alignItems: "center", marginHorizontal: -13, paddingHorizontal: 8, paddingVertical: 4, borderRadius: 8 } as const;
 const SLOT = { width: 22, height: 22, alignItems: "center", justifyContent: "center", marginRight: 4 } as const;
 
+/**
+ * Paseo spaces any plugin row 16px from its neighbours but its own tool rows only 0-4px from theirs
+ * (app agent-stream/spacing.ts), so the header pulls itself back to the native gap.
+ */
+const NATIVE_GAP_CORRECTION = -12;
+
 function FoldHeader({ item, theme }: PluginTimelineItemProps<z.infer<typeof headerSchema>>) {
   const [hovered, setHovered] = useState(false);
   const { header, self } = item.data;
   const { label, detail } = headerText(header);
   const muted = theme.colors.foregroundMuted;
   return (
-    <View>
+    <View style={{ marginVertical: NATIVE_GAP_CORRECTION }}>
       <Pressable
         onPress={() => toggle(header.turn)}
         onHoverIn={() => setHovered(true)}
