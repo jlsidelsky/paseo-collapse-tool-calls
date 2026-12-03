@@ -2,7 +2,10 @@
   "id": "quiet-timeline",
   "name": "Collapse tool calls",
   "description": "Collapse each agent turn's tool calls and thinking into one expandable row.",
-  "media": [],
+  "media": [
+    "assets/collapsed.png",
+    "assets/expanded.png"
+  ],
   "requirements": {
     "paseo": ">=0.18.0"
   }

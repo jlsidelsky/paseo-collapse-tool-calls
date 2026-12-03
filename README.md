@@ -2,7 +2,11 @@
 
 A [Paseo](https://paseo.sh) plugin that folds each agent turn's tool calls and thinking into one row, styled like Paseo's own tool rows:
 
-> › Read 4 files, 3 searches, ran 2 commands  2m 10s · 5 thoughts  1 failed
+> › Read 4 files, 3 searches, ran 2 commands  2m 10s · 5 thoughts · 1 failed
+
+![A turn collapsed into one row](assets/collapsed.png)
+
+![The same turn expanded](assets/expanded.png)
 
 Click the row to expand the turn in place. It folds live while the turn runs, so a long turn stays one line instead of a scroll of commands. Messages relayed between agents stay visible too. A "Collapse tool calls" row in the sidebar footer turns it on and off.
 
