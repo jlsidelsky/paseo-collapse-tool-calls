@@ -159,7 +159,7 @@ const KIND_PHRASES: Record<ToolKind, (n: number) => string> = {
   edit: (n) => plural(n, "edit", "edits"),
   bash: (n) => `ran ${plural(n, "command", "commands")}`,
   agent: (n) => plural(n, "agent", "agents"),
-  other: (n) => plural(n, "other tool", "other tools"),
+  other: (n) => plural(n, "more tool", "more tools"),
 };
 
 export function duration(ms: number): string {
@@ -170,16 +170,16 @@ export function duration(ms: number): string {
 export interface HeaderText {
   /** "Read 4 files, 3 searches, ran 2 commands" */
   label: string;
-  /** "2m 10s · 5 thoughts" */
+  /** "2m 10s · 5 thoughts · 1 failed" */
   detail: string;
-  /** "1 failed", drawn in the danger colour */
-  failed: string;
 }
 
 export function headerText(h: Header): HeaderText {
-  const actions = h.tools ? (Object.keys(KIND_PHRASES) as ToolKind[]).filter((k) => h.kinds[k]).map((k) => KIND_PHRASES[k](h.kinds[k])) : [];
+  const kinds = h.tools ? (Object.keys(KIND_PHRASES) as ToolKind[]).filter((k) => h.kinds[k]) : [];
+  // "more tools" only reads right after named kinds; on its own the calls are just tools
+  const actions = kinds.map((k) => (k === "other" && kinds.length === 1 ? `used ${plural(h.kinds.other, "tool", "tools")}` : KIND_PHRASES[k](h.kinds[k])));
   const thoughts = h.thoughts ? plural(h.thoughts, "thought", "thoughts") : "";
   const first = actions.length ? actions.join(", ") : thoughts;
-  const detail = [h.ms > 0 ? duration(h.ms) : "", actions.length ? thoughts : ""].filter(Boolean).join(" · ");
-  return { label: first.charAt(0).toUpperCase() + first.slice(1), detail, failed: h.failed ? `${h.failed} failed` : "" };
+  const detail = [h.ms > 0 ? duration(h.ms) : "", actions.length ? thoughts : "", h.failed ? `${h.failed} failed` : ""].filter(Boolean).join(" · ");
+  return { label: first.charAt(0).toUpperCase() + first.slice(1), detail };
 }

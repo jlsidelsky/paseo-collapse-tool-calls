@@ -20,7 +20,7 @@ const SLOT = { width: 22, height: 22, alignItems: "center", justifyContent: "cen
 function FoldHeader({ item, theme }: PluginTimelineItemProps<z.infer<typeof headerSchema>>) {
   const [hovered, setHovered] = useState(false);
   const { header, self } = item.data;
-  const { label, detail, failed } = headerText(header);
+  const { label, detail } = headerText(header);
   const muted = theme.colors.foregroundMuted;
   return (
     <View>
@@ -42,7 +42,6 @@ function FoldHeader({ item, theme }: PluginTimelineItemProps<z.infer<typeof head
             {detail}
           </Text>
         ) : null}
-        {failed ? <Text style={{ color: theme.colors.statusDanger, fontSize: 14, marginLeft: 8, flexShrink: 0 }}>{failed}</Text> : null}
       </Pressable>
       {header.expanded ? <SelfRow self={self} theme={theme} /> : null}
     </View>

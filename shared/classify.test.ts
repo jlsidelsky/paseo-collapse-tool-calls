@@ -60,8 +60,7 @@ test("5 thoughts and 14 tool calls, one failed: one header row on the first call
   for (const key of [keyOf.tool("perm"), keyOf.tool("ask")]) assert.equal(fold(decisions, key, "streaming"), "keep", key);
   assert.deepEqual(headerText(headerOf(decisions)[0]), {
     label: "Read 4 files, 3 searches, 3 edits, ran 3 commands, 1 agent",
-    detail: "2m 10s · 5 thoughts",
-    failed: "1 failed",
+    detail: "2m 10s · 5 thoughts · 1 failed",
   });
 });
 
@@ -119,11 +118,11 @@ test("when two thoughts share a key, the header survives", () => {
 
 test("an in-progress turn reports live counts as items arrive", () => {
   const label = (entries: StreamEntry[]) => {
-    const { label, detail, failed } = headerText(headerOf(decide(classify(entries), false, new Set()))[0]);
-    return [label, detail, failed].filter(Boolean).join(" | ");
+    const { label, detail } = headerText(headerOf(decide(classify(entries), false, new Set()))[0]);
+    return [label, detail].filter(Boolean).join(" | ");
   };
   assert.equal(label(toolTurn.slice(0, 8)), "Read 2 files, 1 search, 1 edit | 20s · 2 thoughts");
-  assert.equal(label(toolTurn.slice(0, 13)), "Read 3 files, 1 search, 1 edit, ran 2 commands | 50s · 3 thoughts | 1 failed");
+  assert.equal(label(toolTurn.slice(0, 13)), "Read 3 files, 1 search, 1 edit, ran 2 commands | 50s · 3 thoughts · 1 failed");
   assert.equal(label(toolTurn.slice(0, 2)), "1 thought");
   assert.equal(classify(toolTurn.slice(0, 8))[0].turn, classify(toolTurn)[0].turn);
 });
@@ -141,4 +140,9 @@ test("a thought keeps its key while its text streams in", () => {
   const decisions = decide(classify(turn), false, new Set());
   for (const partial of [full.slice(0, 70), full.slice(0, 90), full])
     assert.notEqual(resolveFold({ decisions, folding: true }, keyOf.thought(partial), "complete"), "keep", partial);
+});
+
+test("a turn whose only calls are unnamed tools says it used them, not that they were other", () => {
+  const turn = [user("t10"), thought("t10", "x"), { ...call("o1", "other", t0), turnId: "t10" }];
+  assert.equal(headerText(headerOf(decide(classify(turn), false, new Set()))[0]).label, "Used 1 tool");
 });
