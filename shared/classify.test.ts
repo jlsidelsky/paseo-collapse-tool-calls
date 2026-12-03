@@ -114,7 +114,7 @@ test("a turn keeps its key when an earlier turn enters the fetched window", () =
 
 test("a thought key shared by two turns never carries a header, and its turn stays unfolded rather than headless", () => {
   const a = [user("ta"), thought("ta", "same start")];
-  const b = [user("tb"), thought("tb", "same start"), { ...call("cb", "read", t0), turnId: "tb" }];
+  const b = [user("tb"), thought("tb", "same start"), { ...call("cb", "read", t0), turnId: "tb" }, { ...call("cb2", "read", t0), turnId: "tb" }];
   const decisions = decide([...classify(a, "x/"), ...classify(b, "y/")], false, new Set());
   assert.equal(fold(decisions, keyOf.thought("same start")), "keep");
   assert.ok(typeof fold(decisions, keyOf.tool("cb")) === "object");
@@ -127,7 +127,7 @@ test("an in-progress turn reports live counts as items arrive", () => {
   };
   assert.equal(label(toolTurn.slice(0, 8)), "Read 2 files, 1 search, 1 edit | 20s · 2 thoughts");
   assert.equal(label(toolTurn.slice(0, 13)), "Read 3 files, 1 search, 1 edit, ran 2 commands | 50s · 3 thoughts · 1 failed");
-  assert.equal(label(toolTurn.slice(0, 2)), "1 thought");
+  assert.equal(headerOf(decide(classify(toolTurn.slice(0, 3)), false, new Set())).length, 0, "two rows are not worth a fold");
   assert.equal(classify(toolTurn.slice(0, 8))[0].turn, classify(toolTurn)[0].turn);
 });
 
@@ -140,14 +140,14 @@ test("a new streaming item folds before the store has classified it; finished un
 
 test("a thought keeps its key while its text streams in", () => {
   const full = "I should read the store first, then check how the transformer is registered and whether it re-runs.";
-  const turn = [user("t6"), thought("t6", full), { ...call("c6", "read", t0), turnId: "t6" }];
+  const turn = [user("t6"), thought("t6", full), { ...call("c6", "read", t0), turnId: "t6" }, { ...call("c7", "read", t0), turnId: "t6" }];
   const decisions = decide(classify(turn), false, new Set());
   for (const partial of [full.slice(0, 70), full.slice(0, 90), full])
     assert.notEqual(resolveFold({ decisions, folding: true }, keyOf.thought(partial), "complete"), "keep", partial);
 });
 
 test("a turn whose only calls are unnamed tools says it used them, not that they were other", () => {
-  const turn = [user("t10"), thought("t10", "x"), { ...call("o1", "other", t0), turnId: "t10" }];
+  const turn = [user("t10"), thought("t10", "x"), thought("t10", "y"), { ...call("o1", "other", t0), turnId: "t10" }];
   assert.equal(headerText(headerOf(decide(classify(turn), false, new Set()))[0]).label, "Used 1 tool");
 });
 
@@ -160,4 +160,13 @@ test("after a fetch, live calls and thoughts the snapshot missed are kept and no
     ["user_message", "r1", "p1", "r2", "late thought"],
   );
   assert.equal(classify(merged).length, 1);
+});
+
+test("a turn with fewer than three rows stays as it is, and a duration under a second is not shown", () => {
+  const small = [user("t11"), { ...call("s1", "bash", t0), turnId: "t11" }, { ...call("s2", "other", t0), turnId: "t11" }];
+  const decisions = decide(classify(small), false, new Set());
+  assert.equal(headerOf(decisions).length, 0);
+  assert.equal(fold(decisions, keyOf.tool("s2"), "streaming"), "keep");
+  const quick = [...small, { ...call("s3", "bash", t0 + 400), turnId: "t11" }];
+  assert.equal(headerText(headerOf(decide(classify(quick), false, new Set()))[0]).detail, "");
 });

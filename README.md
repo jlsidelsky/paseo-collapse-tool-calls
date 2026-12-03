@@ -8,7 +8,7 @@ A [Paseo](https://paseo.sh) plugin that folds each agent turn's tool calls and t
 
 ![The same turn expanded](assets/expanded.png)
 
-Click the row to expand the turn in place. It folds live while the turn runs, so a long turn stays one line instead of a scroll of commands. Messages relayed between agents stay visible too. A "Collapse tool calls" row in the sidebar footer turns it on and off.
+Click the row to expand the turn in place. Turns with fewer than three calls and thoughts are left as they are. It folds live while the turn runs, so a long turn stays one line instead of a scroll of commands. Messages relayed between agents stay visible too. A "Collapse tool calls" row in the sidebar footer turns it on and off.
 
 The plugin never hides what the agent says to you. Assistant messages, user messages, questions the agent asks (`AskUserQuestion`, `ExitPlanMode`) and tool calls waiting on a permission prompt always stay visible.
 
