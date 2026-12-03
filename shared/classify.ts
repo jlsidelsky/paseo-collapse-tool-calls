@@ -156,9 +156,6 @@ export function resolveFold(state: FoldState, key: string, phase: "streaming" | 
  * running in an open turn are not held back.
  * Pinned calls are shown explicitly for the same reason.
  */
-/** A fold replaces its rows with one header, so turns with fewer rows than this are left as they are. */
-export const MIN_FOLD_ITEMS = 3;
-
 export function decide(turns: readonly TurnFold[], showTools: boolean, expanded: ReadonlySet<string>) {
   const decisions = new Map<string, Decision>();
   if (showTools) return decisions;
@@ -174,10 +171,6 @@ export function decide(turns: readonly TurnFold[], showTools: boolean, expanded:
     const open = expanded.has(t.turn);
     const { items, pinned, ...counts } = t;
     for (const key of pinned) set(key, { show: true });
-    if (items.length < MIN_FOLD_ITEMS) {
-      for (const i of items) set(i.key, { show: true });
-      continue;
-    }
     const candidates = items.filter((i) => owners.get(i.key) === 1);
     const head = open ? candidates[0] : (candidates.find((i) => i.part === "tool") ?? candidates[0]);
     // with nowhere safe to put a header, the turn stays unfolded rather than hidden without one

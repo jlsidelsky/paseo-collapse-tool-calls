@@ -127,7 +127,7 @@ test("an in-progress turn reports live counts as items arrive", () => {
   };
   assert.equal(label(toolTurn.slice(0, 8)), "Read 2 files, 1 search, 1 edit | 20s · 2 thoughts");
   assert.equal(label(toolTurn.slice(0, 13)), "Read 3 files, 1 search, 1 edit, ran 2 commands | 50s · 3 thoughts · 1 failed");
-  assert.equal(headerOf(decide(classify(toolTurn.slice(0, 3)), false, new Set())).length, 0, "two rows are not worth a fold");
+  assert.equal(label(toolTurn.slice(0, 2)), "1 thought");
   assert.equal(classify(toolTurn.slice(0, 8))[0].turn, classify(toolTurn)[0].turn);
 });
 
@@ -162,11 +162,7 @@ test("after a fetch, live calls and thoughts the snapshot missed are kept and no
   assert.equal(classify(merged).length, 1);
 });
 
-test("a turn with fewer than three rows stays as it is, and a duration under a second is not shown", () => {
-  const small = [user("t11"), { ...call("s1", "bash", t0), turnId: "t11" }, { ...call("s2", "other", t0), turnId: "t11" }];
-  const decisions = decide(classify(small), false, new Set());
-  assert.equal(headerOf(decisions).length, 0);
-  assert.equal(fold(decisions, keyOf.tool("s2"), "streaming"), "keep");
-  const quick = [...small, { ...call("s3", "bash", t0 + 400), turnId: "t11" }];
+test("a duration under a second is not shown", () => {
+  const quick = [user("t11"), { ...call("s1", "bash", t0), turnId: "t11" }, { ...call("s3", "bash", t0 + 400), turnId: "t11" }];
   assert.equal(headerText(headerOf(decide(classify(quick), false, new Set()))[0]).detail, "");
 });
