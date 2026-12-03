@@ -98,10 +98,12 @@ test("a call waiting on permission stays visible while it runs", () => {
   assert.equal(fold(decide(classify(turn), false, new Set()), keyOf.tool("c2"), "streaming"), "keep");
 });
 
-test("messages relayed between agents stay visible", () => {
-  assert.ok(alwaysVisible("agent_finished", "paseo-agent-message:abc"));
-  assert.ok(alwaysVisible("AskUserQuestion", "toolu_1"));
-  assert.ok(!alwaysVisible("Bash", "toolu_2"));
+test("relayed messages and permission requests stay visible; finished notices fold", () => {
+  assert.ok(alwaysVisible("agent_needs_permission"));
+  assert.ok(alwaysVisible("agent_message"));
+  assert.ok(!alwaysVisible("agent_finished"), "a finished notice folds");
+  assert.ok(alwaysVisible("AskUserQuestion"));
+  assert.ok(!alwaysVisible("Bash"));
   const turn = [user("t8"), { ...call("c1", "bash", t0), turnId: "t8" }, { ...call("m1", "other", t0, { visible: true }), turnId: "t8" }];
   assert.equal(fold(decide(classify(turn), false, new Set()), keyOf.tool("m1"), "streaming"), "keep");
 });

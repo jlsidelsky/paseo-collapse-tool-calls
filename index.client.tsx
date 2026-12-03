@@ -185,7 +185,7 @@ function registerTransformers(client: PluginClientContext, state: FoldState) {
       id: "fold-tools",
       query: { itemType: "tool_call" },
       transform: ({ item, phase }) =>
-        alwaysVisible(item.name, item.callId) ? undefined : fold(state, keyOf.tool(item.callId), phase, toolSelf(item.name, item.detail, item.status === "failed", item.error)),
+        alwaysVisible(item.name) ? undefined : fold(state, keyOf.tool(item.callId), phase, toolSelf(item.name, item.detail, item.status === "failed", item.error)),
     }),
   ];
 }

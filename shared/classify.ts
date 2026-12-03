@@ -1,9 +1,11 @@
-/** Tool calls that ask the user something or carry a message for them; they always stay visible. */
-export const ALWAYS_VISIBLE = new Set(["AskUserQuestion", "ExitPlanMode"]);
-/** Paseo relays messages between agents (sent, finished, needs permission) as calls with this id prefix. */
-const RELAYED = "paseo-agent-message:";
+/**
+ * Tool calls that always stay visible: ones that ask the user something, and messages Paseo relays
+ * between agents that carry words or need an answer. A relayed "agent finished" notice only says a
+ * child stopped, so it folds with the rest of the turn.
+ */
+export const ALWAYS_VISIBLE = new Set(["AskUserQuestion", "ExitPlanMode", "agent_message", "agent_needs_permission"]);
 
-export const alwaysVisible = (name: string, callId: string) => ALWAYS_VISIBLE.has(name) || callId.startsWith(RELAYED);
+export const alwaysVisible = (name: string) => ALWAYS_VISIBLE.has(name);
 
 export type ToolKind = "read" | "search" | "edit" | "bash" | "agent" | "other";
 export type Part = "thought" | "tool";

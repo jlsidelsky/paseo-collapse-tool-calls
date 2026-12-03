@@ -22,7 +22,7 @@ function toEntry(item: Item, turnId?: string, timestamp?: string): StreamEntry {
     callId: typeof item.callId === "string" ? item.callId : undefined,
     kind: KINDS[detail?.type ?? ""] ?? "other",
     failed: item.status === "failed",
-    visible: typeof item.name === "string" && typeof item.callId === "string" && alwaysVisible(item.name, item.callId),
+    visible: typeof item.name === "string" && alwaysVisible(item.name),
     at: timestamp ? Date.parse(timestamp) : undefined,
   };
 }
