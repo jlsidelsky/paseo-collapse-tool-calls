@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { classify, decide, duration, type Header, headerText, keyOf, resolveFold, type StreamEntry, type ToolKind } from "./classify.ts";
+import { alwaysVisible, classify, decide, mergeLive, duration, type Header, headerText, keyOf, resolveFold, type StreamEntry, type ToolKind } from "./classify.ts";
 
 const user = (turnId: string): StreamEntry => ({ type: "user_message", turnId });
 const text = (turnId: string): StreamEntry => ({ type: "assistant_message", turnId });
@@ -98,7 +98,10 @@ test("a call waiting on permission stays visible while it runs", () => {
   assert.equal(fold(decide(classify(turn), false, new Set()), keyOf.tool("c2"), "streaming"), "keep");
 });
 
-test("a message relayed from another agent stays visible", () => {
+test("messages relayed between agents stay visible", () => {
+  assert.ok(alwaysVisible("agent_finished", "paseo-agent-message:abc"));
+  assert.ok(alwaysVisible("AskUserQuestion", "toolu_1"));
+  assert.ok(!alwaysVisible("Bash", "toolu_2"));
   const turn = [user("t8"), { ...call("c1", "bash", t0), turnId: "t8" }, { ...call("m1", "other", t0, { visible: true }), turnId: "t8" }];
   assert.equal(fold(decide(classify(turn), false, new Set()), keyOf.tool("m1"), "streaming"), "keep");
 });
@@ -109,11 +112,12 @@ test("a turn keeps its key when an earlier turn enters the fetched window", () =
   assert.equal(classify(later, "a/")[0].turn, classify(withEarlier, "a/")[1].turn);
 });
 
-test("when two thoughts share a key, the header survives", () => {
+test("a thought key shared by two turns never carries a header, and its turn stays unfolded rather than headless", () => {
   const a = [user("ta"), thought("ta", "same start")];
   const b = [user("tb"), thought("tb", "same start"), { ...call("cb", "read", t0), turnId: "tb" }];
   const decisions = decide([...classify(a, "x/"), ...classify(b, "y/")], false, new Set());
-  assert.ok(typeof fold(decisions, keyOf.thought("same start")) === "object");
+  assert.equal(fold(decisions, keyOf.thought("same start")), "keep");
+  assert.ok(typeof fold(decisions, keyOf.tool("cb")) === "object");
 });
 
 test("an in-progress turn reports live counts as items arrive", () => {
@@ -145,4 +149,15 @@ test("a thought keeps its key while its text streams in", () => {
 test("a turn whose only calls are unnamed tools says it used them, not that they were other", () => {
   const turn = [user("t10"), thought("t10", "x"), { ...call("o1", "other", t0), turnId: "t10" }];
   assert.equal(headerText(headerOf(decide(classify(turn), false, new Set()))[0]).label, "Used 1 tool");
+});
+
+test("after a fetch, live calls and thoughts the snapshot missed are kept and nothing is duplicated", () => {
+  const fetched = [user("t1"), call("r1", "read", t0)];
+  const live = [user("t1"), call("r1", "read", t0), call("r2", "read", t0), thought("t1", "late thought")];
+  const merged = mergeLive(fetched, [{ type: "permission_requested", callId: "p1" }], live);
+  assert.deepEqual(
+    merged.map((e) => e.callId ?? e.text ?? e.type),
+    ["user_message", "r1", "p1", "r2", "late thought"],
+  );
+  assert.equal(classify(merged).length, 1);
 });

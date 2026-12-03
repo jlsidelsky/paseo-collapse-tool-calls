@@ -22,14 +22,15 @@ Install it on each daemon whose agents you read; it only changes how the app dra
 
 ## How it works
 
-On start, `client/store.ts` lists the host's agents and follows the ones running or active in the last day; any other agent joins once it starts running. For each it fetches the recent whole turns (up to 300 items) and follows live updates. `shared/classify.ts` splits that into turns and decides, per turn, which item becomes the header row, which are removed, and which must stay visible. Timeline transformers for `reasoning` and `tool_call` apply the decision: an empty result removes an item, a plugin item draws the header, and `undefined` leaves the native row. Assistant messages are never touched.
+On start, `client/store.ts` lists the host's 30 most recently updated agents, including background ones, and follows those running or active in the last day; any other agent joins once it starts running. For each it fetches the recent whole turns (up to 300 items) and follows live updates. `shared/classify.ts` splits that into turns and decides, per turn, which item becomes the header row, which are removed, and which must stay visible. Timeline transformers for `reasoning` and `tool_call` apply the decision: an empty result removes an item, a plugin item draws the header, and `undefined` leaves the native row. Assistant messages are never touched.
 
 A few limits of the plugin API shape the design:
 
 - The host gives every plugin item row spacing, even an empty one, so a folded item is removed by its transformer rather than rendered empty.
 - Transformers see one item, not its agent, and must be pure. The plugin re-registers them, bound to new decisions, whenever a fold changes; the host re-runs transformers on registration.
 - A tool call or thought still streaming in, that the store has not classified yet, is removed straight away so it never flashes in before folding.
-- Thoughts have no id, so they are matched by the start of their text. The header sits on the turn's first tool call, whose id never changes.
+- Thoughts have no id, so they are matched by the start of their text. The header sits on the turn's first tool call, whose id never changes. Transformers cannot tell agents apart, so when two agents have a thought starting the same way, that thought never carries a header and is shown rather than hidden.
+- Paseo relays messages between agents as tool calls with a `paseo-agent-message:` id; those always stay visible.
 - Turns older than the fetched window, and agents idle for more than a day that have not run since the app started, show unfolded.
 - A call that asked permission is known from its live `permission_requested` event, so after an app restart it folds with the rest.
 - The setting is per host. With several hosts connected, the sidebar row names the host it changes.

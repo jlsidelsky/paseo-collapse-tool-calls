@@ -1,5 +1,5 @@
 import type { PaseoApi } from "@getpaseo/client";
-import { ALWAYS_VISIBLE, classify, decide, type FoldState, type StreamEntry, type ToolKind, type TurnFold } from "../shared/classify";
+import { alwaysVisible, classify, mergeLive, decide, type FoldState, type StreamEntry, type ToolKind, type TurnFold } from "../shared/classify";
 
 const KINDS: Record<string, ToolKind> = {
   read: "read",
@@ -22,7 +22,7 @@ function toEntry(item: Item, turnId?: string, timestamp?: string): StreamEntry {
     callId: typeof item.callId === "string" ? item.callId : undefined,
     kind: KINDS[detail?.type ?? ""] ?? "other",
     failed: item.status === "failed",
-    visible: typeof item.name === "string" && ALWAYS_VISIBLE.has(item.name),
+    visible: typeof item.name === "string" && typeof item.callId === "string" && alwaysVisible(item.name, item.callId),
     at: timestamp ? Date.parse(timestamp) : undefined,
   };
 }
@@ -41,6 +41,15 @@ export function onFoldState(listener: (state: FoldState) => void) {
   onChange = listener;
 }
 
+/**
+ * Re-registering transformers re-projects every open timeline. Changes to what is hidden, shown, or
+ * carries the header apply at once, so nothing waits visible; changes only to a header's counts wait
+ * for a short batch.
+ */
+const BATCH_MS = 150;
+let shape = "";
+let pending: ReturnType<typeof setTimeout> | undefined;
+
 function recompute() {
   if (scheduled) return;
   scheduled = true;
@@ -50,8 +59,16 @@ function recompute() {
     const folding = !showTools && [...streams.values()].some((s) => s.loaded);
     const next = JSON.stringify([folding, ...decisions]);
     if (next === signature) return;
-    signature = next;
-    onChange({ decisions, folding });
+    const nextShape = JSON.stringify([folding, ...[...decisions].map(([key, d]) => [key, "header" in d ? d.header.expanded : "hide" in d])]);
+    const apply = () => {
+      pending = undefined;
+      signature = next;
+      shape = nextShape;
+      onChange({ decisions, folding });
+    };
+    if (pending !== undefined) clearTimeout(pending);
+    if (nextShape !== shape) apply();
+    else pending = setTimeout(apply, BATCH_MS);
   });
 }
 
@@ -62,7 +79,9 @@ export function closeAll() {
   for (const stream of streams.values()) stream.unsubscribe?.();
   streams.clear();
   expanded.clear();
+  if (pending !== undefined) clearTimeout(pending);
   signature = "";
+  shape = "";
   onChange = () => {};
 }
 
@@ -100,24 +119,25 @@ export function openStream(paseo: PaseoApi, agentId: string) {
   const stream: Stream = { entries: [], turns: [], loaded: false };
   streams.set(agentId, stream);
   const timeline = paseo.agents.ref(agentId).timeline;
-  // Live tool events that land while a fetch is in flight are missing from its result; replay them after it.
-  let inFlight: StreamEntry[] | null = null;
+  // Only the newest fetch applies; an older one finishing late would roll the timeline back.
+  let generation = 0;
   const forget = () => {
     if (streams.get(agentId) === stream) forgetAgent(agentId);
   };
 
   const load = () => {
-    const missed: StreamEntry[] = [];
-    inFlight = missed;
+    const gen = ++generation;
+    const before = stream.entries;
+    const start = before.length;
     return timeline
       .refetch({ direction: "tail", limit: FETCH_LIMIT, wholeTurns: true, projection: "projected" })
       .then((page) => {
-        if (streams.get(agentId) !== stream) return;
+        if (streams.get(agentId) !== stream || gen !== generation) return;
         if (page.error) throw new Error(String(page.error));
-        // refetch drops resolved permission requests; keep the ones seen live
-        const permissions = stream.entries.filter((entry) => entry.type === "permission_requested");
         const fetched = page.entries.map((entry) => toEntry(entry.item, entry.turnId ?? undefined, entry.timestamp));
-        stream.entries = [...fetched, ...permissions, ...missed.filter((entry) => entry.type !== "reasoning")];
+        // events that arrived while the fetch was in flight; the snapshot may predate them
+        const live = stream.entries === before ? before.slice(start) : [];
+        stream.entries = mergeLive(fetched, stream.entries, live);
         stream.loaded = true;
         publish(stream, agentId);
       })
@@ -125,9 +145,6 @@ export function openStream(paseo: PaseoApi, agentId: string) {
         // Forgotten, the agent is opened again on its next status change.
         console.warn("[quiet-timeline] timeline fetch failed; this agent does not fold until it runs again", error);
         forget();
-      })
-      .finally(() => {
-        if (inFlight === missed) inFlight = null;
       });
   };
 
@@ -143,12 +160,10 @@ export function openStream(paseo: PaseoApi, agentId: string) {
       } else {
         entries.push(entry);
       }
-      inFlight?.push(entry);
       publish(stream, agentId);
     } else if (event.type === "permission_requested") {
       const entry = { type: event.type, callId: permissionCallId(event.request) };
       entries.push(entry);
-      inFlight?.push(entry);
       publish(stream, agentId);
     } else if (event.type === "replacement" || event.type === "subscription_restored" || event.type === "turn_completed") {
       void load();
@@ -183,7 +198,7 @@ export function watchAgents(paseo: PaseoApi) {
   };
   // The directory subscription is what makes the daemon send agent updates to this client.
   paseo.agents
-    .list({ scope: "active", sort: [{ key: "updated_at", direction: "desc" }], page: { limit: WATCH_LIMIT }, subscribe: {} })
+    .list({ scope: "active", includeBackground: true, sort: [{ key: "updated_at", direction: "desc" }], page: { limit: WATCH_LIMIT }, subscribe: {} })
     .then((result) => {
       release = () => void result.subscription.release();
       if (released) return release();

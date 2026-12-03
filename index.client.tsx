@@ -2,14 +2,22 @@ import type { PluginClientContext, PluginSidebarItemProps, PluginTimelineItemPro
 import { useHosts, useSettings } from "@getpaseo/plugin/client";
 import { Icon, SidebarRow } from "@getpaseo/plugin/client/ui";
 import { useState } from "react";
-import { Pressable, Text, View } from "react-native";
+import { Platform, Pressable, Text, View } from "react-native";
 import { z } from "zod";
 import { closeAll, onFoldState, setShowTools, toggle, watchAgents } from "./client/store";
-import { type FoldState, type Header, headerText, keyOf, ALWAYS_VISIBLE, resolveFold } from "./shared/classify";
+import { type FoldState, type Header, headerText, keyOf, alwaysVisible, resolveFold } from "./shared/classify";
 import { settings, settingsFeed } from "./shared/settings";
 
 const HEADER = "fold-header";
-const selfSchema = z.object({ part: z.enum(["thought", "tool"]), text: z.string(), detail: z.string().optional(), icon: z.string().optional(), failed: z.boolean().optional() });
+const selfSchema = z.object({
+  part: z.enum(["thought", "tool"]),
+  text: z.string(),
+  detail: z.string().optional(),
+  /** what opening the row shows: a thought's text, or a call's output, diff, or error */
+  body: z.string().optional(),
+  icon: z.string().optional(),
+  failed: z.boolean().optional(),
+});
 type Self = z.infer<typeof selfSchema>;
 const headerSchema = z.object({ header: z.custom<Header>((v) => typeof v === "object" && v !== null), self: selfSchema });
 
@@ -48,21 +56,52 @@ function FoldHeader({ item, theme }: PluginTimelineItemProps<z.infer<typeof head
   );
 }
 
-/** The header replaces its own item, so when the turn is open it redraws that item the way the host would. */
+/**
+ * The header replaces its own item, so when the turn is open it redraws that item the way the host
+ * would, including opening it to read the thought or the call's output.
+ */
 function SelfRow({ self, theme }: { self: Self; theme: PluginTimelineItemProps["theme"] }) {
+  const [open, setOpen] = useState(false);
+  const [hovered, setHovered] = useState(false);
   const muted = theme.colors.foregroundMuted;
   const icon = self.part === "thought" ? "Brain" : self.failed ? "TriangleAlert" : (self.icon ?? "Wrench");
   return (
-    <View style={{ ...ROW, marginTop: 4 }}>
-      <View style={SLOT}>
-        <Icon name={icon} size={12} color={self.failed ? theme.colors.statusDanger : muted} />
-      </View>
-      <Text numberOfLines={1} style={{ color: muted, fontSize: 14, flexShrink: 0 }}>
-        {self.part === "thought" ? "Thinking" : self.text}
-      </Text>
-      {self.detail ? (
-        <Text numberOfLines={1} style={{ color: muted, fontSize: 14, marginLeft: 8, flexShrink: 1 }}>
-          {self.detail}
+    <View style={{ marginTop: 4 }}>
+      <Pressable
+        disabled={!self.body}
+        onPress={() => setOpen(!open)}
+        onHoverIn={() => setHovered(true)}
+        onHoverOut={() => setHovered(false)}
+        accessibilityRole="button"
+        style={{ ...ROW, backgroundColor: open || (hovered && self.body) ? theme.colors.surface1 : "transparent" }}
+      >
+        <View style={SLOT}>
+          <Icon name={icon} size={12} color={self.failed ? theme.colors.statusDanger : muted} />
+        </View>
+        <Text numberOfLines={1} style={{ color: muted, fontSize: 14, flexShrink: 0 }}>
+          {self.part === "thought" ? "Thinking" : self.text}
+        </Text>
+        {self.detail ? (
+          <Text numberOfLines={1} style={{ color: muted, fontSize: 14, marginLeft: 8, flexShrink: 1 }}>
+            {self.detail}
+          </Text>
+        ) : null}
+      </Pressable>
+      {open && self.body ? (
+        <Text
+          selectable
+          style={{
+            color: muted,
+            fontSize: 13,
+            marginTop: 4,
+            padding: 8,
+            borderRadius: 8,
+            borderWidth: 1,
+            borderColor: theme.colors.border,
+            fontFamily: self.part === "tool" ? MONO : undefined,
+          }}
+        >
+          {self.body}
         </Text>
       ) : null}
     </View>
@@ -88,11 +127,36 @@ const TOOL_ICONS: Record<string, string> = { shell: "SquareTerminal", read: "Fil
 /** The names Paseo's own rows show for these detail types; other tools keep their own name. */
 const TOOL_NAMES: Record<string, string> = { shell: "Shell", read: "Read", edit: "Edit", write: "Write", search: "Search", fetch: "Fetch" };
 
-function toolSelf(name: string, detail: { type: string } & Record<string, unknown>, failed: boolean): Self {
+const MONO = Platform.select({ ios: "Menlo", default: "monospace" });
+
+/** Long enough to read a result, short enough to keep the header's item data small. */
+const BODY_CHARS = 4000;
+
+function clip(text: string) {
+  return text.length > BODY_CHARS ? `${text.slice(0, BODY_CHARS)}\n…` : text;
+}
+
+function errorText(error: unknown) {
+  if (typeof error === "string") return error;
+  if (error && typeof error === "object" && "content" in error && typeof error.content === "string") return error.content;
+  return undefined;
+}
+
+function toolSelf(name: string, detail: { type: string } & Record<string, unknown>, failed: boolean, error: unknown): Self {
   const value = [detail.command, detail.filePath, detail.query, detail.url, detail.description, detail.label].find((v) => typeof v === "string");
+  const body = [failed ? errorText(error) : undefined, detail.unifiedDiff, detail.output, detail.content, detail.result].find(
+    (v): v is string => typeof v === "string" && v.length > 0,
+  );
   const icon = TOOL_ICONS[detail.type];
   // plugin item data must be JSON: an undefined field makes the host reject the whole item
-  return { part: "tool", text: TOOL_NAMES[detail.type] ?? name, failed, ...(icon ? { icon } : {}), ...(typeof value === "string" ? { detail: value.slice(0, 200) } : {}) };
+  return {
+    part: "tool",
+    text: TOOL_NAMES[detail.type] ?? name,
+    failed,
+    ...(icon ? { icon } : {}),
+    ...(typeof value === "string" ? { detail: value.slice(0, 200) } : {}),
+    ...(body ? { body: clip(body) } : {}),
+  };
 }
 
 /** `[]` removes the item with no row or gap; the host gives every plugin item row spacing, even an empty one. */
@@ -108,13 +172,13 @@ function registerTransformers(client: PluginClientContext, state: FoldState) {
     client.addTimelineTransformer({
       id: "fold-thoughts",
       query: { itemType: "reasoning" },
-      transform: ({ item, phase }) => fold(state, keyOf.thought(item.text), phase, { part: "thought", text: item.text }),
+      transform: ({ item, phase }) => fold(state, keyOf.thought(item.text), phase, { part: "thought", text: "Thinking", ...(item.text ? { body: clip(item.text) } : {}) }),
     }),
     client.addTimelineTransformer({
       id: "fold-tools",
       query: { itemType: "tool_call" },
       transform: ({ item, phase }) =>
-        ALWAYS_VISIBLE.has(item.name) ? undefined : fold(state, keyOf.tool(item.callId), phase, toolSelf(item.name, item.detail, item.status === "failed")),
+        alwaysVisible(item.name, item.callId) ? undefined : fold(state, keyOf.tool(item.callId), phase, toolSelf(item.name, item.detail, item.status === "failed", item.error)),
     }),
   ];
 }

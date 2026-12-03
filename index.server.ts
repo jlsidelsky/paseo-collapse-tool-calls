@@ -9,7 +9,8 @@ export default function contribute(server: PluginServerContext) {
       push({ showToolCalls: state.status === "ready" && state.values.showToolCalls });
     const stop = stored.subscribe(send);
     signal.addEventListener("abort", () => void stop(), { once: true });
-    void stored.read().then(send);
+    // An unreadable settings file reads as the default, folding on.
+    void stored.read().then(send, () => push({ showToolCalls: false }));
   });
   return () => {};
 }

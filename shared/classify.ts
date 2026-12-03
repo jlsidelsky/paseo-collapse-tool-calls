@@ -1,5 +1,9 @@
 /** Tool calls that ask the user something or carry a message for them; they always stay visible. */
-export const ALWAYS_VISIBLE = new Set(["AskUserQuestion", "ExitPlanMode", "agent_message"]);
+export const ALWAYS_VISIBLE = new Set(["AskUserQuestion", "ExitPlanMode"]);
+/** Paseo relays messages between agents (sent, finished, needs permission) as calls with this id prefix. */
+const RELAYED = "paseo-agent-message:";
+
+export const alwaysVisible = (name: string, callId: string) => ALWAYS_VISIBLE.has(name) || callId.startsWith(RELAYED);
 
 export type ToolKind = "read" | "search" | "edit" | "bash" | "agent" | "other";
 export type Part = "thought" | "tool";
@@ -13,7 +17,7 @@ export interface StreamEntry {
   callId?: string;
   kind?: ToolKind;
   failed?: boolean;
-  /** a tool in ALWAYS_VISIBLE */
+  /** a call that asks the user something or relays a message; see alwaysVisible */
   visible?: boolean;
   at?: number;
 }
@@ -98,6 +102,23 @@ export function classify(entries: readonly StreamEntry[], prefix = ""): TurnFold
   return turns;
 }
 
+/**
+ * Rebuilds an agent's entries after a fetch: the fetched snapshot, permission requests seen live (a fetch
+ * drops resolved ones), and live calls and thoughts that arrived while the fetch was in flight and are
+ * not in the snapshot yet. Other live entries are dropped; a duplicated user message would split a turn.
+ */
+export function mergeLive(fetched: StreamEntry[], previous: readonly StreamEntry[], live: readonly StreamEntry[]): StreamEntry[] {
+  const calls = new Set(fetched.flatMap((e) => (e.type === "tool_call" && e.callId ? [e.callId] : [])));
+  const thoughts = new Set(fetched.flatMap((e) => (e.type === "reasoning" && e.text ? [keyOf.thought(e.text)] : [])));
+  const permissions = previous.filter((e) => e.type === "permission_requested");
+  const late = live.filter(
+    (e) =>
+      (e.type === "tool_call" && e.callId !== undefined && !calls.has(e.callId)) ||
+      (e.type === "reasoning" && e.text !== undefined && !thoughts.has(keyOf.thought(e.text))),
+  );
+  return [...fetched, ...permissions, ...late];
+}
+
 export interface Header {
   turn: string;
   expanded: boolean;
@@ -130,23 +151,28 @@ export function resolveFold(state: FoldState, key: string, phase: "streaming" | 
  * while a thought's does until its text passes the key length. Expanded, it moves to the turn's first
  * item so it stays above everything it opened, and the rest are shown explicitly, so calls still
  * running in an open turn are not held back.
- * Pinned calls are shown explicitly for the same reason. When two keys collide, a header is never overwritten.
+ * Pinned calls are shown explicitly for the same reason.
  */
 export function decide(turns: readonly TurnFold[], showTools: boolean, expanded: ReadonlySet<string>) {
   const decisions = new Map<string, Decision>();
   if (showTools) return decisions;
+  // Thought keys are text prefixes and transformers cannot tell agents apart, so one key can belong to
+  // several turns. A shared key never carries a header, and showing it wins over hiding it.
+  const owners = new Map<string, number>();
+  for (const t of turns) for (const i of t.items) owners.set(i.key, (owners.get(i.key) ?? 0) + 1);
   const set = (key: string, decision: Decision) => {
     const existing = decisions.get(key);
-    if (!existing || !("header" in existing)) decisions.set(key, decision);
+    if (!existing || ("hide" in existing && "show" in decision)) decisions.set(key, decision);
   };
   for (const t of turns) {
     const open = expanded.has(t.turn);
     const { items, pinned, ...counts } = t;
     for (const key of pinned) set(key, { show: true });
-    const head = open ? items[0] : (items.find((i) => i.part === "tool") ?? items[0]);
-    if (!head) continue;
-    decisions.set(head.key, { header: { ...counts, expanded: open } });
-    for (const i of items) if (i !== head) set(i.key, open ? { show: true } : { hide: true });
+    const candidates = items.filter((i) => owners.get(i.key) === 1);
+    const head = open ? candidates[0] : (candidates.find((i) => i.part === "tool") ?? candidates[0]);
+    // with nowhere safe to put a header, the turn stays unfolded rather than hidden without one
+    if (head) decisions.set(head.key, { header: { ...counts, expanded: open } });
+    for (const i of items) if (i !== head) set(i.key, open || !head ? { show: true } : { hide: true });
   }
   return decisions;
 }
