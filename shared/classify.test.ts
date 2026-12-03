@@ -1,0 +1,118 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { classify, decide, duration, type Header, headerText, keyOf, resolveFold, type StreamEntry, type ToolKind } from "./classify.ts";
+
+const user = (turnId: string): StreamEntry => ({ type: "user_message", turnId });
+const text = (turnId: string): StreamEntry => ({ type: "assistant_message", turnId });
+const thought = (turnId: string, body: string): StreamEntry => ({ type: "reasoning", turnId, text: body });
+const t0 = Date.parse("2026-11-02T10:00:00Z");
+const call = (callId: string, kind: ToolKind, at: number, extra: Partial<StreamEntry> = {}): StreamEntry => ({
+  type: "tool_call",
+  turnId: "t1",
+  callId,
+  kind,
+  at,
+  ...extra,
+});
+
+// 13 ordinary calls and 1 failed call over 2m 10s, 1 call that asked permission, 5 thoughts, 3 assistant texts.
+const toolTurn: StreamEntry[] = [
+  user("t1"),
+  thought("t1", "plan the read"),
+  call("r1", "read", t0),
+  call("r2", "read", t0 + 5_000),
+  text("t1"),
+  call("s1", "search", t0 + 10_000),
+  thought("t1", "which file"),
+  call("e1", "edit", t0 + 20_000),
+  call("b1", "bash", t0 + 30_000),
+  call("err", "bash", t0 + 40_000),
+  call("err", "bash", t0 + 41_000, { failed: true }),
+  thought("t1", "retry"),
+  call("r3", "read", t0 + 50_000),
+  call("e2", "edit", t0 + 60_000),
+  call("perm", "edit", t0 + 70_000),
+  { type: "permission_requested", callId: "perm" },
+  call("s2", "search", t0 + 80_000),
+  text("t1"),
+  call("ag", "agent", t0 + 90_000),
+  thought("t1", "almost"),
+  call("e3", "edit", t0 + 100_000),
+  call("r4", "read", t0 + 110_000),
+  call("s3", "search", t0 + 120_000),
+  thought("t1", "wrap up"),
+  call("b2", "bash", t0 + 130_000),
+  text("t1"),
+  user("t2"),
+  call("ask", "other", t0 + 200_000, { question: true }),
+];
+
+const headerOf = (decisions: ReturnType<typeof decide>): Header[] => [...decisions.values()].flatMap((d) => ("header" in d ? [d.header] : []));
+
+test("5 thoughts and 14 tool calls, one failed: one header row, the rest removed; questions and permissions stay", () => {
+  const turns = classify(toolTurn);
+  assert.equal(turns.length, 1);
+  const decisions = decide(turns, false, new Set());
+  assert.equal(decisions.size, 5 + 14);
+  assert.ok("header" in (decisions.get(keyOf.thought("plan the read")) ?? {}));
+  for (const key of [keyOf.tool("perm"), keyOf.tool("ask")]) assert.equal(decisions.has(key), false, key);
+  assert.deepEqual(headerText(headerOf(decisions)[0]), {
+    label: "Read 4 files, 3 searches, 3 edits, ran 3 commands, 1 agent",
+    detail: "2m 10s · 5 thoughts",
+    failed: "1 failed",
+  });
+});
+
+test("assistant text never folds", () => {
+  const turn = [user("t3"), text("t3"), thought("t3", "x"), { ...call("c", "read", t0), turnId: "t3" }, text("t3")];
+  assert.deepEqual(classify(turn)[0].items.map((i) => i.part), ["thought", "tool"]);
+});
+
+test("separates turns by user message when live events carry no turnId", () => {
+  const strip = toolTurn.map(({ turnId: _, ...rest }) => rest);
+  assert.deepEqual(classify(strip).map((t) => t.tools), classify(toolTurn).map((t) => t.tools));
+});
+
+test("counts kinds and wall time", () => {
+  const [turn] = classify(toolTurn);
+  assert.deepEqual(turn.kinds, { read: 4, search: 3, edit: 3, bash: 3, agent: 1, other: 0 });
+  assert.equal(turn.ms, 130_000);
+  assert.equal(duration(9_400), "9s");
+});
+
+test("showing tool calls folds nothing", () => {
+  assert.equal(decide(classify(toolTurn), true, new Set()).size, 0);
+});
+
+test("expanding a turn keeps only its header decision so the rest render as usual", () => {
+  const turns = classify(toolTurn);
+  const decisions = decide(turns, false, new Set([turns[0].turn]));
+  assert.equal(decisions.size, 1);
+  assert.equal(headerOf(decisions)[0].expanded, true);
+});
+
+test("an in-progress turn reports live counts as items arrive", () => {
+  const label = (entries: StreamEntry[]) => {
+    const { label, detail, failed } = headerText(headerOf(decide(classify(entries), false, new Set()))[0]);
+    return [label, detail, failed].filter(Boolean).join(" | ");
+  };
+  assert.equal(label(toolTurn.slice(0, 8)), "Read 2 files, 1 search, 1 edit | 20s · 2 thoughts");
+  assert.equal(label(toolTurn.slice(0, 13)), "Read 3 files, 1 search, 1 edit, ran 2 commands | 50s · 3 thoughts | 1 failed");
+  assert.equal(label(toolTurn.slice(0, 2)), "1 thought");
+  assert.equal(classify(toolTurn.slice(0, 8))[0].turn, classify(toolTurn)[0].turn);
+});
+
+test("a new streaming item folds before the store has classified it; finished unknown items stay visible", () => {
+  const empty = new Map();
+  assert.equal(resolveFold({ decisions: empty, folding: true }, keyOf.tool("new"), "streaming"), "hide");
+  assert.equal(resolveFold({ decisions: empty, folding: true }, keyOf.tool("old"), "complete"), "keep");
+  assert.equal(resolveFold({ decisions: empty, folding: false }, keyOf.tool("new"), "streaming"), "keep");
+});
+
+test("a thought keeps its key while its text streams in", () => {
+  const full = "I should read the store first, then check how the transformer is registered and whether it re-runs.";
+  const turn = [user("t6"), thought("t6", full), { ...call("c6", "read", t0), turnId: "t6" }];
+  const decisions = decide(classify(turn), false, new Set());
+  for (const partial of [full.slice(0, 70), full.slice(0, 90), full])
+    assert.notEqual(resolveFold({ decisions, folding: true }, keyOf.thought(partial), "complete"), "keep", partial);
+});

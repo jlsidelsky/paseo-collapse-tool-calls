@@ -1,0 +1,43 @@
+{
+  "name": "paseo-collapse-tool-calls",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Collapse each agent turn's tool calls and thinking into one expandable row in Paseo.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/jlsidelsky/paseo-collapse-tool-calls.git"
+  },
+  "keywords": [
+    "paseo",
+    "paseo-plugin",
+    "tool-calls",
+    "thinking",
+    "collapse",
+    "timeline"
+  ],
+  "files": [
+    "paseo-plugin.json",
+    "OVERVIEW.md",
+    "index.client.tsx",
+    "index.server.ts",
+    "client/",
+    "server/",
+    "shared/"
+  ],
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "node --test shared/*.test.ts"
+  },
+  "devDependencies": {
+    "@getpaseo/client": "^0.18.2",
+    "@getpaseo/plugin": "^0.18.2",
+    "@tanstack/react-query": "^5.90.11",
+    "@types/node": "^22.20.4",
+    "@types/react": "~19.2.0",
+    "react": "19.1.0",
+    "react-native": "0.81.5",
+    "typescript": "^5.9.3",
+    "zod": "^4.4.3"
+  }
+}
