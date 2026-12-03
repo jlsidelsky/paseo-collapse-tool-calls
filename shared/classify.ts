@@ -34,6 +34,8 @@ export const keyOf = {
 export interface TurnFold {
   /** stable across refetches of a different window: the turn id, or its first item's key */
   turn: string;
+  /** the agent's working directory, so the opened first row can show paths relative to it like Paseo does */
+  cwd?: string;
   /** foldable items in timeline order */
   items: { key: string; part: Part }[];
   /** calls in this turn that must stay visible: they ask the user something or asked permission */
@@ -121,6 +123,7 @@ export function mergeLive(fetched: StreamEntry[], previous: readonly StreamEntry
 
 export interface Header {
   turn: string;
+  cwd?: string;
   expanded: boolean;
   thoughts: number;
   tools: number;

@@ -27,7 +27,7 @@ function toEntry(item: Item, turnId?: string, timestamp?: string): StreamEntry {
   };
 }
 
-type Stream = { entries: StreamEntry[]; turns: TurnFold[]; loaded: boolean; unsubscribe?: () => void };
+type Stream = { entries: StreamEntry[]; turns: TurnFold[]; loaded: boolean; cwd?: string; unsubscribe?: () => void };
 
 const streams = new Map<string, Stream>();
 const expanded = new Set<string>();
@@ -97,7 +97,9 @@ export function toggle(turn: string) {
 }
 
 function publish(stream: Stream, agentId: string) {
-  stream.turns = classify(stream.entries, `${agentId}/`);
+  const { cwd } = stream;
+  // plugin item data must be JSON, so an unknown cwd is left out rather than set to undefined
+  stream.turns = classify(stream.entries, `${agentId}/`).map((t) => (cwd ? { ...t, cwd } : t));
   recompute();
 }
 
@@ -114,9 +116,9 @@ function permissionCallId(request: { id: string; metadata?: Record<string, unkno
   return request.id.replace(/^permission-/, "");
 }
 
-export function openStream(paseo: PaseoApi, agentId: string) {
+export function openStream(paseo: PaseoApi, agentId: string, cwd?: string) {
   if (streams.has(agentId)) return;
-  const stream: Stream = { entries: [], turns: [], loaded: false };
+  const stream: Stream = { entries: [], turns: [], loaded: false, ...(cwd ? { cwd } : {}) };
   streams.set(agentId, stream);
   const timeline = paseo.agents.ref(agentId).timeline;
   // Only the newest fetch applies; an older one finishing late would roll the timeline back.
@@ -181,9 +183,9 @@ let unwatch: (() => void) | undefined;
  * active ones open at start, and any agent opens when it starts running.
  */
 export function watchAgents(paseo: PaseoApi) {
-  const consider = (agent: { id: string; status: string; updatedAt: string; archivedAt?: string | null }) => {
+  const consider = (agent: { id: string; cwd: string; status: string; updatedAt: string; archivedAt?: string | null }) => {
     if (agent.archivedAt) return;
-    if (agent.status === "running" || Date.now() - Date.parse(agent.updatedAt) < RECENT_MS) openStream(paseo, agent.id);
+    if (agent.status === "running" || Date.now() - Date.parse(agent.updatedAt) < RECENT_MS) openStream(paseo, agent.id, agent.cwd);
   };
   const stopUpdates = paseo.agents.subscribe((update) => {
     if (update.kind === "upsert") consider(update.agent);

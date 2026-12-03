@@ -51,7 +51,7 @@ function FoldHeader({ item, theme }: PluginTimelineItemProps<z.infer<typeof head
           </Text>
         ) : null}
       </Pressable>
-      {header.expanded ? <SelfRow self={self} theme={theme} /> : null}
+      {header.expanded ? <SelfRow self={self} cwd={header.cwd} theme={theme} /> : null}
     </View>
   );
 }
@@ -60,7 +60,8 @@ function FoldHeader({ item, theme }: PluginTimelineItemProps<z.infer<typeof head
  * The header replaces its own item, so when the turn is open it redraws that item the way the host
  * would, including opening it to read the thought or the call's output.
  */
-function SelfRow({ self, theme }: { self: Self; theme: PluginTimelineItemProps["theme"] }) {
+function SelfRow({ self, cwd, theme }: { self: Self; cwd?: string; theme: PluginTimelineItemProps["theme"] }) {
+  const detail = cwd && self.detail?.startsWith(`${cwd}/`) ? self.detail.slice(cwd.length + 1) : self.detail;
   const [open, setOpen] = useState(false);
   const [hovered, setHovered] = useState(false);
   const muted = theme.colors.foregroundMuted;
@@ -81,9 +82,9 @@ function SelfRow({ self, theme }: { self: Self; theme: PluginTimelineItemProps["
         <Text numberOfLines={1} style={{ color: muted, fontSize: 14, flexShrink: 0 }}>
           {self.part === "thought" ? "Thinking" : self.text}
         </Text>
-        {self.detail ? (
+        {detail ? (
           <Text numberOfLines={1} style={{ color: muted, fontSize: 14, marginLeft: 8, flexShrink: 1 }}>
-            {self.detail}
+            {detail}
           </Text>
         ) : null}
       </Pressable>
