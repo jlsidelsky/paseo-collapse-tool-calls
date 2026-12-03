@@ -124,7 +124,7 @@ function CollapseToolsToggle({ host }: PluginSidebarItemProps) {
   );
 }
 
-const TOOL_ICONS: Record<string, string> = { shell: "SquareTerminal", read: "FileText", edit: "Pencil", write: "Pencil", search: "Search", fetch: "Globe", sub_agent: "Bot" };
+const TOOL_ICONS: Record<string, string> = { shell: "SquareTerminal", read: "Eye", edit: "Pencil", write: "Pencil", search: "Search", fetch: "Globe", sub_agent: "Bot" };
 /** The names Paseo's own rows show for these detail types; other tools keep their own name. */
 const TOOL_NAMES: Record<string, string> = { shell: "Shell", read: "Read", edit: "Edit", write: "Write", search: "Search", fetch: "Fetch" };
 
